@@ -231,7 +231,7 @@ function vHist(){
     return h+`<div style="border-top:1px solid var(--line)"><button class="item" style="border:0" data-a="hopen" data-v="${E(l.id)}" aria-expanded="${op}"><b style="font-weight:600">${E(l.name)}</b><p class="dim">${E(fmt(l.date))} · ${r.length} ${r.length===1?'ejercicio':'ejercicios'}${l.note?' · con nota':''}</p></button>
     ${op?`<ul>${r.map(i=>`<li><span>${E(i.name)}</span><span>${E(val(i))}</span></li>`).join('')}</ul>${l.note?`<p style="margin-top:8px">${E(l.note)}</p>`:''}<div class="acts"><button class="link" data-a="editL" data-v="${E(l.id)}">Editar</button><button class="bad" data-a="delL" data-v="${E(l.id)}">Eliminar</button></div>`:''}</div>`}).join('')+`<button class="link sec" data-a="copy">Copiar todo como texto</button>`
   :'<p class="dim" style="margin-top:14px">Aquí irán apareciendo tus entrenos en cuanto anotes el primero en Hoy.</p>'}
-  <h2 class="sec">Copia de seguridad</h2><p class="dim" style="margin-top:6px">Tus datos están solo en este iPhone. ${LS.get('entreno-copia')?'Última copia: '+E(fmt(LS.get('entreno-copia'),1))+'.':'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="link" data-a="backup">Guardar copia</button><button class="link" data-a="file">Cargar copia</button></div>`;
+  <h2 class="sec">Copia de seguridad</h2><p class="dim" style="margin-top:6px">Tus datos están solo en este iPhone. ${LS.get('entreno-copia')?'Última copia: '+E(fmt(LS.get('entreno-copia'),1))+'.':'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="link" data-a="backup">Guardar copia</button><button class="link" data-a="file">Cargar copia</button></div><p class="dim" style="margin-top:18px">Versión 4</p>`;
 }
 
 /* ---------- pintar y eventos ---------- */
@@ -346,7 +346,13 @@ function welcome(ok){
   else{for(const p in pend){o??={};if(pend[p])o[p]=pend[p];else delete o[p]}
     if(o&&Object.keys(o).some(p=>p.startsWith('phases/'))){open(o);render();flush()}else welcome()}
   navigator.storage?.persist?.().catch(()=>{});
-  navigator.serviceWorker?.register('sw.js').catch(()=>{});
+  /* al llegar una versión nueva se recarga sola, salvo que se esté escribiendo */
+  const sw=navigator.serviceWorker;
+  if(sw){
+    let had=!!sw.controller,wait=false;
+    sw.addEventListener('controllerchange',()=>{if(!had){had=true;return}if(typing())wait=true;else location.reload()});
+    sw.register('sw.js',{updateViaCache:'none'}).then(g=>document.addEventListener('visibilitychange',()=>{if(document.hidden){if(wait)location.reload()}else g.update().catch(()=>{})})).catch(()=>{});
+  }
 }
 }
 </script></body></html>
