@@ -156,7 +156,7 @@ function hint(i,inf){
 function vHoy(){
   const c=cur(); if(!c||!c.s)return`<h1>Mi entreno</h1><p class="dim" style="margin:10px 0">Tu fase actual no tiene sesiones todavía.</p><button class="main" data-a="tab" data-v="fases">Ir a Fases</button>`;
   const{p,pl,s,l}=c, inf=info(c), it=l?.items||{};
-  return`<div class="bar"><p class="dim">${E(p.name)}</p><input type="date" id="fecha" aria-label="Fecha del entreno" value="${E(ui.date)}"></div>
+  return`<div class="bar"><p class="dim">${E(p.name)}${span(p,ui.date)?`<br><span${ui.date>p.end?' class="acc"':''}>${E(span(p,ui.date))}</span>`:''}</p><input type="date" id="fecha" aria-label="Fecha del entreno" value="${E(ui.date)}"></div>
   ${pl.length>1?`<div class="seg">${pl.map((x,i)=>`<button data-a="plan" data-v="${i}" aria-pressed="${i===ui.plan}">${E(x||'Sesiones')}</button>`).join('')}</div>`:''}
   <div class="chips">${p.sessions.filter(x=>(x.plan||'')===pl[ui.plan]).map(x=>`<button data-a="sid" data-v="${E(x.id)}" aria-pressed="${x.id===ui.sid}">${E(x.name)}</button>`).join('')}</div>
   <div class="head"><h1>${E(s.name)}</h1>${inf.t?`<p class="acc">${E(inf.t)}</p>`:''}</div>
@@ -182,6 +182,14 @@ function edit(fn,wait){
 
 /* ---------- Fases ---------- */
 const when=p=>p.start?(p.end?fmt(p.start,1)+' – '+fmt(p.end,1):'Desde el '+fmt(p.start,1)):p.when||'Sin fechas';
+/* en qué semana de la fase cae la fecha elegida y cuándo termina */
+function span(p,date){
+  if(!p.end)return'';const f=s=>fmt(s,D(s).getFullYear()!==D(date).getFullYear()).replace(/^[a-zé]+,? /,'');
+  if(date>p.end)return'Terminó el '+f(p.end)+': toca revisar';
+  if(!p.start||p.start>p.end)return'Termina el '+f(p.end);
+  if(date<p.start)return'Del '+f(p.start)+' al '+f(p.end);
+  return'Semana '+(Math.floor(days(date,p.start)/7)+1)+' de '+Math.ceil((days(p.end,p.start)+1)/7)+' · hasta el '+f(p.end);
+}
 function vFases(){
   if(ui.phase&&S.phases[ui.phase])return ui.sess!=null?vSess():vFase();
   const a=active(), P=phases(), n=id=>{const k=logs().filter(l=>l.phase===id&&done(l)).length;return k?' · '+k+(k===1?' entreno':' entrenos'):''};

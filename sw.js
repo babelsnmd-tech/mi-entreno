@@ -1,4 +1,4 @@
-const C='entreno-v1',F=['./','manifest.webmanifest','icon-180.png','icon-192.png','barlow-400.woff2','barlow-500.woff2','barlow-600.woff2','barlow-condensed-600.woff2'];
+const C='entreno-v2',F=['./','manifest.webmanifest','icon-180.png','icon-192.png','barlow-400.woff2','barlow-500.woff2','barlow-600.woff2','barlow-condensed-600.woff2'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(F)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('entreno-')&&x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 /* abre siempre desde el iPhone y, si hay red, deja la versión nueva para la próxima vez */
