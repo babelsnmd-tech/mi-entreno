@@ -156,7 +156,7 @@ function hint(i,inf){
 function vHoy(){
   const c=cur(); if(!c||!c.s)return`<h1>Mi entreno</h1><p class="dim" style="margin:10px 0">Tu fase actual no tiene sesiones todavía.</p><button class="main" data-a="tab" data-v="fases">Ir a Fases</button>`;
   const{p,pl,s,l}=c, inf=info(c), it=l?.items||{};
-  return`<div class="bar"><p class="dim">${E(p.name)}${span(p,ui.date)?`<br><span${ui.date>p.end?' class="acc"':''}>${E(span(p,ui.date))}</span>`:''}</p><input type="date" id="fecha" aria-label="Fecha del entreno" value="${E(ui.date)}"></div>
+  return`<div class="bar"><button class="n dim" data-a="goP" style="text-align:left;padding:0" aria-label="Ver la fase ${E(p.name)}">${E(p.name)} ›<br><span${!p.end||ui.date>p.end?' class="acc"':''}>${E(span(p,ui.date)||'Poner fecha de fin')}</span></button><input type="date" id="fecha" aria-label="Fecha del entreno" value="${E(ui.date)}"></div>
   ${pl.length>1?`<div class="seg">${pl.map((x,i)=>`<button data-a="plan" data-v="${i}" aria-pressed="${i===ui.plan}">${E(x||'Sesiones')}</button>`).join('')}</div>`:''}
   <div class="chips">${p.sessions.filter(x=>(x.plan||'')===pl[ui.plan]).map(x=>`<button data-a="sid" data-v="${E(x.id)}" aria-pressed="${x.id===ui.sid}">${E(x.name)}</button>`).join('')}</div>
   <div class="head"><h1>${E(s.name)}</h1>${inf.t?`<p class="acc">${E(inf.t)}</p>`:''}</div>
@@ -193,12 +193,12 @@ function span(p,date){
 function vFases(){
   if(ui.phase&&S.phases[ui.phase])return ui.sess!=null?vSess():vFase();
   const a=active(), P=phases(), n=id=>{const k=logs().filter(l=>l.phase===id&&done(l)).length;return k?' · '+k+(k===1?' entreno':' entrenos'):''};
-  return`<h1>Fases</h1><div style="margin-top:18px">${P.map(p=>`<button class="item" data-a="phase" data-v="${E(p.id)}">${p.id===a?'<span class="acc" style="font-weight:600;font-size:14px">Fase actual</span>':''}<h2>${E(p.name)}</h2><p class="dim">${E(when(p))}${n(p.id)}</p>${p.goal?`<p style="margin-top:4px">${E(p.goal)}</p>`:''}</button>`).join('')}</div>
+  return`<h1>Fases</h1><div style="margin-top:18px">${P.map(p=>`<button class="item" data-a="phase" data-v="${E(p.id)}">${p.id===a?'<span class="acc" style="font-weight:600;font-size:14px">Fase actual</span>':''}<h2>${E(p.name)} ›</h2><p class="dim">${E(when(p))}${n(p.id)}</p>${p.goal?`<p style="margin-top:4px">${E(p.goal)}</p>`:''}</button>`).join('')}</div>
   <button class="main" data-a="newP">Nueva fase</button>${P.length?'<p class="dim" style="margin-top:8px">Copia las sesiones de la fase actual para que solo cambies lo necesario.</p>':''}`;
 }
 function vFase(){
   const p=S.phases[ui.phase], a=active()===ui.phase;
-  return`<button class="link" data-a="back">‹ Fases</button><h1>${E(p.name)}</h1>
+  return`<button class="link" data-a="back">‹ ${ui.from==='hoy'?'Hoy':'Fases'}</button><h1>${E(p.name)}</h1>
   <div class="f"><label>Nombre<input id="p-name" data-p="name" value="${E(p.name)}"></label>
   <div class="g2"><label>Empieza<input type="date" id="p-start" data-p="start" value="${E(p.start)}"></label><label>Termina<input type="date" id="p-end" data-p="end" value="${E(p.end)}"></label></div>
   ${p.start||!p.when?'':`<p class="dim">${E(p.when)}, sin fechas exactas</p>`}
@@ -255,13 +255,14 @@ const A={
     render(); if(need)$('v-'+k)?.focus();
   },
   editS(){const c=cur();ui.tab='fases';ui.from='hoy';ui.phase=c.pid;ui.sess=c.p.sessions.findIndex(s=>s.id===c.s.id);ui.ex=null;render(1)},
+  goP(){const c=cur();ui.tab='fases';ui.from='hoy';ui.phase=c.pid;ui.sess=ui.ex=null;render(1)},
   phase(v){ui.phase=v;ui.sess=null;render(1)},
-  back(){if(ui.from==='hoy'){ui.from=null;ui.tab='hoy';ui.phase=ui.sess=null}else if(ui.sess!=null){ui.sess=null;ui.ex=null}else ui.phase=null;render(1)},
+  back(){if(ui.from==='fase'&&ui.sess!=null){ui.from='hoy';ui.sess=null;ui.ex=null}else if(ui.from==='hoy'){ui.from=null;ui.tab='hoy';ui.phase=ui.sess=null}else if(ui.sess!=null){ui.sess=null;ui.ex=null}else ui.phase=null;render(1)},
   newP(){const id=uid(),a=S.phases[active()],ss=a?clone(a.sessions):[];ss.forEach(s=>{delete s.ramp});
     put('phases/'+id,{name:'Nueva fase',start:'',end:'',goal:'',order:Math.max(0,...phases().map(p=>p.order||0))+1,sessions:ss});ui.phase=id;ui.sess=null;render(1);$('p-name').select()},
   setA(){const old=active(),was=S.app.state;put('app/state',{active:ui.phase});ui.sid=null;pick();render();toast('Fase actual cambiada',()=>put('app/state',was||{active:old}))},
   delP(){const id=ui.phase,p=S.phases[id];put('phases/'+id,null);ui.phase=null;render(1);toast('Fase eliminada',()=>put('phases/'+id,p))},
-  sess(v){ui.sess=+v;ui.ex=null;render(1)},
+  sess(v){ui.sess=+v;if(ui.from==='hoy')ui.from='fase';ui.ex=null;render(1)},
   addS(){editP(p=>{p.sessions.push({id:uid(),name:'Nueva sesión',plan:p.sessions[0]?.plan||'',items:[]});ui.sess=p.sessions.length-1});ui.ex=null;render(1);$('s-name').select()},
   delS(){const id=ui.phase,w=S.phases[id];editP(p=>p.sessions.splice(ui.sess,1));ui.sess=null;ui.from=null;render(1);toast('Sesión eliminada',()=>put('phases/'+id,w))},
   ex(v){ui.ex=+v<0?null:+v;render()},
