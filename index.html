@@ -33,7 +33,7 @@ p{margin:0}.dim{color:var(--dim);font-size:14px}.acc{color:var(--acc)}.bad{color
 .bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .bar input[type=date]{width:auto;flex:none}
 .seg,.chips{display:flex;gap:8px;overflow-x:auto;margin:14px -18px 0;padding:2px 18px;scrollbar-width:none}
-.chips button{flex:none;padding:0 15px;background:var(--field);font-weight:500}
+.chips{flex-wrap:wrap}.chips button{flex:none;padding:0 15px;background:var(--field);font-weight:500}
 .chips [aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .seg{gap:18px;margin-top:6px}.seg button{flex:none;color:var(--dim)}.seg [aria-pressed=true]{color:var(--ink);font-weight:600;box-shadow:inset 0 -2px var(--ink);border-radius:0}
 .head{margin:20px 0 8px}.head p{margin-top:6px}
@@ -46,6 +46,8 @@ p{margin:0}.dim{color:var(--dim);font-size:14px}.acc{color:var(--acc)}.bad{color
 .ok{width:46px;height:46px;border-radius:50%;border:2px solid var(--line);padding:0;display:grid;place-items:center}
 .ok svg{width:22px;fill:none;stroke:var(--on);stroke-width:3;opacity:0}
 .ok[aria-pressed=true]{background:var(--acc);border-color:var(--acc)}.ok[aria-pressed=true] svg{opacity:1}
+.sets{display:flex;align-items:center;gap:8px}.sets span{width:56px;flex:none}.sets input{flex:0 1 54px;text-align:center;padding:0;font-weight:600}.sets input::placeholder{color:var(--dim);opacity:.75}
+.sets button{background:var(--field);padding:0 16px;font-weight:500}.sets [aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .more{grid-column:1/-1;padding-bottom:6px;display:grid;gap:10px}
 label{display:block;font-size:14px;color:var(--dim)}label>input,label>textarea,label>select{margin-top:4px;color:var(--ink)}
 .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.g3{display:grid;grid-template-columns:1fr 1.2fr 1.5fr;gap:10px}
@@ -110,17 +112,28 @@ const done=l=>l.items&&Object.values(l.items).some(i=>i.ok||i.v!=null||i.reps);
 const plans=p=>[...new Set(p.sessions.map(s=>s.plan||''))];
 const weekOf=s=>{const d=D(s);d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)};
 const days=(a,b)=>Math.round((D(a)-D(b))/864e5);
-/* primera de la semana si la fase lo pide; si no, la que lleva más tiempo sin hacerse */
+/* primero las sesiones base, la más antigua antes; hechas todas esta semana, la de cierre (last) o, si ya se empezó con las extra, la extra que falte */
 function suggest(pid,plan,date){
   const p=S.phases[pid], ss=p.sessions.filter(s=>(s.plan||'')===plan); if(!ss.length)return null;
-  const L=logs().filter(l=>l.phase===pid&&l.date<date&&done(l));
-  const first=ss.find(s=>s.first); if(first&&!L.some(l=>weekOf(l.date)===weekOf(date)))return first.id;
-  const last=s=>L.find(l=>l.sid===s.id)?.date||'';
-  return ss.filter(s=>!s.first||ss.length===1).sort((a,b)=>last(a)<last(b)?-1:last(a)>last(b)?1:0)[0]?.id||ss[0].id;
+  const L=logs().filter(l=>l.phase===pid&&l.date<date&&done(l)), week=L.filter(l=>weekOf(l.date)===weekOf(date));
+  const last=s=>L.find(l=>l.sid===s.id)?.date||'', did=s=>week.some(l=>l.sid===s.id);
+  const base=ss.filter(s=>!s.last&&!s.extra), end=ss.find(s=>s.last), ext=ss.filter(s=>s.extra);
+  if(base.every(did)){
+    if(end&&!did(end)&&!ext.some(did))return end.id;
+    const x=ext.some(did)&&ext.find(s=>!did(s)); if(x)return x.id;
+  }
+  return(base.length?base:ss).sort((a,b)=>last(a)<last(b)?-1:last(a)>last(b)?1:0)[0].id;
 }
-const past=(k,date,not)=>logs().filter(l=>l.id!==not&&l.date<=date&&l.items?.[k]&&(l.items[k].ok||l.items[k].v!=null||l.items[k].reps)).map(l=>({...l.items[k],date:l.date,easy:l.easy}));
+const past=(k,date,not)=>logs().filter(l=>l.id!==not&&l.date<=date&&l.items?.[k]&&(l.items[k].ok||l.items[k].v!=null||l.items[k].reps||l.items[k].next)).map(l=>({...l.items[k],date:l.date,easy:l.easy}));
 const sessOf=l=>S.phases[l.phase]?.sessions.find(s=>s.id===l.sid);
 const target=i=>i.sets+'×'+i.reps;
+const goal=i=>parseInt(i.reps??i.r)||0, nums=t=>(String(t||'').match(/\d+/g)||[]).map(Number);
+const bySet=i=>!['s','min'].includes(i.unit)&&goal(i)>0&&i.sets>0&&i.sets<=10;
+const full=(x,g)=>x.reps?nums(x.reps).every(n=>n>=g):x.ok; /* llegó al objetivo en todas las series */
+const SHOULDER=/^(lateral-|face-pull|aperturas)/;
+const UP=i=>i.unit==='kg ayuda'?'Quitar ayuda':'Subir';
+/* última marca puesta, mientras no se haya cambiado el peso después */
+function mark(k,date,not){let v;for(const x of past(k,date,not)){if(v!=null&&x.v!=null&&x.v!==v)return'';if(x.v!=null)v??=x.v;if(x.next)return x.next}return''}
 
 /* ---------- Hoy ---------- */
 function cur(){
@@ -142,15 +155,21 @@ function info(c){
   const{pid,s}=c, before=logs().filter(l=>l.id!==ui.log&&l.phase===pid&&l.date<=ui.date&&done(l)), n=before.filter(l=>l.sid===s.id).length, R=s.ramp||0;
   if(n<R)return{easy:1,t:`Vuelta ${n+1} de ${R}: al 75-80 % de tu peso habitual, con 3 repeticiones de margen.`};
   const near=before.find(l=>l.sid!==s.id&&days(ui.date,l.date)<3&&(s.full||S.phases[pid].sessions.find(x=>x.id===l.sid)?.full));
+  if(near&&days(ui.date,near.date)===1)return{hold:1,t:`Ayer hiciste ${near.name}: mejor deja un día más. Si no puedes, sin subir peso.`};
   if(near)return{hold:1,t:`Menos de 72 h desde ${near.name}: sin subir peso y con 2-3 repeticiones de margen.`};
+  if(s.from&&ui.date<s.from)return{hold:1,t:`Prevista desde el ${fmt(s.from).replace(/^\S+ /,'')}. Hasta entonces, mejor ${S.phases[pid].sessions.find(x=>x.last)?.name||'otra sesión'}.`};
+  if(s.soft&&n<s.soft)return{hold:1,t:'Primera vez: sin subir peso y con 3 repeticiones de margen.'};
   if(R&&n===R)return{hold:1,t:'Vuelta terminada: hoy, tu peso habitual.'};
   return{t:''};
 }
 function hint(i,inf){
-  if(!i.up||inf.easy||inf.hold)return'';
+  const no=inf.easy||inf.hold, m=mark(i.k,ui.date,ui.log);
+  if(m==='keep')return'Mantener peso';
+  if(m==='up')return no?'Marcado para subir, pero hoy mantén':i.unit==='kg ayuda'?'Toca quitar ayuda':SHOULDER.test(i.k)?'Toca subir, como mucho 1 kg':'Toca subir';
+  if(!i.up||no)return'';
   const a=past(i.k,ui.date,ui.log).filter(x=>!x.easy).slice(0,2);
-  if(a.length<2||!a.every(x=>x.ok&&x.v!=null)||a[0].v!==a[1].v)return'';
-  if(i.unit==='kg ayuda')return'Dos veces completo: toca reducir ayuda';
+  if(a.length<2||!a.every(x=>full(x,goal(i))&&x.v!=null)||a[0].v!==a[1].v)return'';
+  if(i.unit==='kg ayuda')return'Dos veces completo: toca quitar ayuda';
   return'Dos veces completo: toca subir'+(i.up>0&&i.up!==true?' a '+es(a[0].v+i.up):'');
 }
 function vHoy(){
@@ -162,11 +181,13 @@ function vHoy(){
   <div class="head"><h1>${E(s.name)}</h1>${inf.t?`<p class="acc">${E(inf.t)}</p>`:''}</div>
   ${s.items.map(i=>{
     const e=it[i.k]||{}, h=past(i.k,ui.date,ui.log), u=i.unit||'kg', last=h.find(x=>x.v!=null)?.v, hi=hint(i,inf), op=ui.open===i.k;
-    return`<div class="row"><button class="n" data-a="open" data-v="${E(i.k)}" aria-expanded="${op}"><b>${E(i.name)}</b><span class="dim">${E(target(i))}${i.pair?' · superserie '+E(i.pair):''}${e.reps?' · hechas '+E(e.reps):''}</span>${hi?`<span class="dim acc" style="display:block">${E(hi)}</span>`:''}</button>
+    return`<div class="row"><button class="n" data-a="open" data-v="${E(i.k)}" aria-expanded="${op}"><b>${E(i.name)}</b><span class="dim">${E(target(i))}${i.pair?' · superserie '+E(i.pair):''}${!op&&e.reps?' · '+E(e.reps):''}${!op&&e.next?' · '+(e.next==='up'?UP(i).toLowerCase():'mantener'):''}</span>${hi?`<span class="dim acc" style="display:block">${E(hi)}</span>`:''}</button>
     ${u==='—'?'<span></span>':`<div class="kg"><input id="v-${E(i.k)}" data-f="v" data-k="${E(i.k)}" inputmode="decimal" autocomplete="off" aria-label="${E(i.name)}, ${E(u)}" value="${E(es(e.v))}" placeholder="${E(es(last))}"><span>${E(u)}</span></div>`}
-    <button class="ok" data-a="ok" data-v="${E(i.k)}" aria-pressed="${!!e.ok}" aria-label="${E(i.name)}: todas las series completas"><svg viewBox="0 0 24 24"><path d="M4 13l5 5L20 6"/></svg></button>
-    ${op?`<div class="more">${i.note?`<p class="dim">${E(i.note)}</p>`:''}<label>Si no lo completaste, repeticiones por serie<input id="r-${E(i.k)}" data-f="reps" data-k="${E(i.k)}" value="${E(e.reps)}" placeholder="8 8 7" autocomplete="off"></label>
-      <p class="dim">${h.length?'Anteriores: '+h.slice(0,4).map(x=>E(fmt(x.date).replace(/^\S+ /,''))+' <b>'+E(x.v!=null?es(x.v)+' '+u:'hecho')+'</b>'+(x.ok?'':x.reps?' ('+E(x.reps)+')':' (incompleto)')).join(' · '):'Aún sin anotaciones anteriores.'}</p></div>`:''}</div>`}).join('')}
+    <button class="ok" data-a="ok" data-v="${E(i.k)}" aria-pressed="${!!e.ok}" aria-label="${E(i.name)}: hecho"><svg viewBox="0 0 24 24"><path d="M4 13l5 5L20 6"/></svg></button>
+    ${op?`<div class="more">${bySet(i)?`<div class="sets" role="group" aria-label="Repeticiones por serie"><span class="dim">Reps</span>${Array.from({length:i.sets},(_,n)=>`<input id="r-${E(i.k)}-${n}" data-f="reps" data-k="${E(i.k)}" inputmode="numeric" maxlength="3" autocomplete="off" aria-label="Serie ${n+1}" value="${E(nums(e.reps)[n]??'')}" placeholder="${goal(i)}">`).join('')}</div>`:''}
+      <div class="sets"><span class="dim">Próxima</span>${[['up',UP(i)],['keep','Mantener']].map(([v,t])=>`<button data-a="next" data-v="${E(i.k)}" data-n="${v}" aria-pressed="${e.next===v}">${t}</button>`).join('')}</div>
+      ${i.note?`<p class="dim">${E(i.note)}</p>`:''}
+      <p class="dim">${h.length?'Anteriores: '+h.slice(0,4).map(x=>E(fmt(x.date).replace(/^\S+ /,''))+' <b>'+E(x.v!=null?es(x.v)+' '+u:'hecho')+'</b>'+(x.reps?' ('+E(x.reps)+')':x.ok?'':' (incompleto)')).join(' · '):'Aún sin anotaciones anteriores.'}</p></div>`:''}</div>`}).join('')}
   <label style="border-top:1px solid var(--line);padding-top:14px">Nota o molestia (opcional)<textarea id="nota" data-f="note" rows="2">${E(l?.note)}</textarea></label>
   <div class="bar" style="margin-top:8px"><p id="st" class="dim" data-s="${l?1:0}"></p>${p.sessions.some(x=>x.id===s.id)?`<button class="link" data-a="editS" style="flex:none">Editar sesión</button>`:''}</div>`;
 }
@@ -175,7 +196,7 @@ function edit(fn,wait){
   const c=cur(); let l=c.l?clone(c.l):{date:ui.date,phase:c.pid,phaseName:c.p.name,sid:c.s.id,name:c.s.name,items:{},note:'',at:Date.now(),...(info(c).easy?{easy:true}:{})};
   if(!ui.log)ui.log=uid();
   fn(l,k=>{const i=c.s.items.find(i=>i.k===k);return l.items[k]??={name:i.name,unit:i.unit||'kg',sets:i.sets,r:i.reps,n:c.s.items.indexOf(i)}});
-  for(const k in l.items){const i=l.items[k];if(!i.ok&&i.v==null&&!i.reps)delete l.items[k]}
+  for(const k in l.items){const i=l.items[k];if(!i.ok&&i.v==null&&!i.reps&&!i.next)delete l.items[k]}
   if(!Object.keys(l.items).length&&!l.note){const id=ui.log;ui.log=null;if(S.logs[id])put('logs/'+id,null,wait);return}
   put('logs/'+ui.log,l,wait); const e=$('st');if(e){e.dataset.s='1';status()}
 }
@@ -221,7 +242,7 @@ function vSess(){
 const editP=(fn,wait=0)=>{const p=clone(S.phases[ui.phase]);fn(p);put('phases/'+ui.phase,p,wait)};
 
 /* ---------- Historial ---------- */
-const val=i=>(i.v!=null?es(i.v)+' '+(i.unit||'kg'):i.reps?'':'Hecho')+(i.reps?' ('+i.reps+')':i.ok||i.v==null?'':' (incompleto)');
+const val=i=>(i.v!=null?es(i.v)+' '+(i.unit||'kg'):i.reps?'':'Hecho')+(i.reps?' ('+i.reps+')':i.ok||i.v==null?'':' (incompleto)')+(i.next?i.next==='up'?' · subir':' · mantener':'');
 const rows=l=>Object.values(l.items||{}).sort((a,b)=>(a.n||0)-(b.n||0));
 function vHist(){
   const L=logs(); let m='';
@@ -231,7 +252,7 @@ function vHist(){
     return h+`<div style="border-top:1px solid var(--line)"><button class="item" style="border:0" data-a="hopen" data-v="${E(l.id)}" aria-expanded="${op}"><b style="font-weight:600">${E(l.name)}</b><p class="dim">${E(fmt(l.date))} · ${r.length} ${r.length===1?'ejercicio':'ejercicios'}${l.note?' · con nota':''}</p></button>
     ${op?`<ul>${r.map(i=>`<li><span>${E(i.name)}</span><span>${E(val(i))}</span></li>`).join('')}</ul>${l.note?`<p style="margin-top:8px">${E(l.note)}</p>`:''}<div class="acts"><button class="link" data-a="editL" data-v="${E(l.id)}">Editar</button><button class="bad" data-a="delL" data-v="${E(l.id)}">Eliminar</button></div>`:''}</div>`}).join('')+`<button class="link sec" data-a="copy">Copiar todo como texto</button>`
   :'<p class="dim" style="margin-top:14px">Aquí irán apareciendo tus entrenos en cuanto anotes el primero en Hoy.</p>'}
-  <h2 class="sec">Copia de seguridad</h2><p class="dim" style="margin-top:6px">Tus datos están solo en este iPhone. ${LS.get('entreno-copia')?'Última copia: '+E(fmt(LS.get('entreno-copia'),1))+'.':'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="link" data-a="backup">Guardar copia</button><button class="link" data-a="file">Cargar copia</button></div><p class="dim" style="margin-top:18px">Versión 4</p>`;
+  <h2 class="sec">Copia de seguridad</h2><p class="dim" style="margin-top:6px">Tus datos están solo en este iPhone. ${LS.get('entreno-copia')?'Última copia: '+E(fmt(LS.get('entreno-copia'),1))+'.':'Aún no has hecho ninguna copia.'}</p><div class="acts"><button class="link" data-a="backup">Guardar copia</button><button class="link" data-a="file">Cargar archivo</button></div><p class="dim" style="margin-top:18px">Versión 5</p>`;
 }
 
 /* ---------- pintar y eventos ---------- */
@@ -251,14 +272,15 @@ const A={
   open(v){ui.open=ui.open===v?null:v;render()},
   ok(k){
     const c=cur(), i=c.s.items.find(i=>i.k===k), last=past(k,ui.date,ui.log).find(x=>x.v!=null)?.v; let need=false;
-    edit((l,g)=>{const e=g(k);e.ok=!e.ok;if(e.ok){delete e.reps;if(e.v==null&&(i.unit||'kg')!=='—'){if(last!=null)e.v=last;else need=true}}});
+    edit((l,g)=>{const e=g(k);e.ok=!e.ok;if(e.ok){if(e.v==null&&(i.unit||'kg')!=='—'){if(last!=null)e.v=last;else need=true}}});
     render(); if(need)$('v-'+k)?.focus();
   },
+  next(k,b){edit((l,g)=>{const e=g(k);if(e.next===b.dataset.n)delete e.next;else e.next=b.dataset.n});render()},
   editS(){const c=cur();ui.tab='fases';ui.from='hoy';ui.phase=c.pid;ui.sess=c.p.sessions.findIndex(s=>s.id===c.s.id);ui.ex=null;render(1)},
   goP(){const c=cur();ui.tab='fases';ui.from='hoy';ui.phase=c.pid;ui.sess=ui.ex=null;render(1)},
   phase(v){ui.phase=v;ui.sess=null;render(1)},
   back(){if(ui.from==='fase'&&ui.sess!=null){ui.from='hoy';ui.sess=null;ui.ex=null}else if(ui.from==='hoy'){ui.from=null;ui.tab='hoy';ui.phase=ui.sess=null}else if(ui.sess!=null){ui.sess=null;ui.ex=null}else ui.phase=null;render(1)},
-  newP(){const id=uid(),a=S.phases[active()],ss=a?clone(a.sessions):[];ss.forEach(s=>{delete s.ramp});
+  newP(){const id=uid(),a=S.phases[active()],ss=a?clone(a.sessions):[];ss.forEach(s=>{delete s.ramp;delete s.soft;delete s.from});
     put('phases/'+id,{name:'Nueva fase',start:'',end:'',goal:'',order:Math.max(0,...phases().map(p=>p.order||0))+1,sessions:ss});ui.phase=id;ui.sess=null;render(1);$('p-name').select()},
   setA(){const old=active(),was=S.app.state;put('app/state',{active:ui.phase});ui.sid=null;pick();render();toast('Fase actual cambiada',()=>put('app/state',was||{active:old}))},
   delP(){const id=ui.phase,p=S.phases[id];put('phases/'+id,null);ui.phase=null;render(1);toast('Fase eliminada',()=>put('phases/'+id,p))},
@@ -277,11 +299,16 @@ const A={
   undo(){$('toast').hidden=true;undoFn?.();undoFn=null;render()}
 };
 const mv=d=>{editP(p=>{const a=p.sessions[ui.sess].items,n=ui.ex;[a[n],a[n+d]]=[a[n+d],a[n]]});ui.ex+=d;render()};
-document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.v)});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b.dataset.v,b)});
 V.addEventListener('input',e=>{
   const t=e.target,d=t.dataset,v=t.value;
   if(d.f==='v')edit((l,g)=>{const x=g(d.k),n=num(v);if(n==null)delete x.v;else x.v=n},700);
-  else if(d.f==='reps')edit((l,g)=>{const x=g(d.k);x.reps=v;if(v)x.ok=false;},700),v&&t.closest('.row').querySelector('.ok').setAttribute('aria-pressed','false');
+  else if(d.f==='reps'){
+    /* las series que no se tocan cuentan como el objetivo; al escribir pasa sola a la siguiente */
+    const all=[...t.parentNode.querySelectorAll('input')], g0=+t.placeholder; t.value=v.replace(/\D/g,'');
+    edit((l,g)=>{const x=g(d.k);if(all.some(i=>i.value))x.reps=all.map(i=>i.value||i.placeholder).join(' ');else delete x.reps},700);
+    if(e.inputType!=='deleteContentBackward'&&(t.value.length>1||+t.value>1&&g0<20))all[all.indexOf(t)+1]?.focus();
+  }
   else if(d.f==='note')edit(l=>l.note=v,700);
   else if(d.p)editP(p=>p[d.p]=v,700);
   else if(d.s)editP(p=>p.sessions[ui.sess][d.s]=v,700);
@@ -297,7 +324,7 @@ V.addEventListener('change',e=>{
     if(h&&!S.phases[ui.phase].sessions[ui.sess].items.some(i=>i.k===h.k))editP(p=>Object.assign(p.sessions[ui.sess].items[ui.ex],{k:h.k,...(h.up?{up:h.up}:{})}));
   }
 });
-V.addEventListener('focusin',e=>{if(e.target.dataset.f==='v')setTimeout(()=>e.target.select?.(),0)});
+V.addEventListener('focusin',e=>{if(/^(v|reps)$/.test(e.target.dataset.f))setTimeout(()=>e.target.select?.(),0)});
 V.addEventListener('focusout',()=>setTimeout(()=>{if(dirty&&!typing())render()},350));
 const typing=()=>/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
 const fail=t=>{if(!(ready.phases&&ready.logs&&ready.app))V.innerHTML=`<h1>Mi entreno</h1><p style="margin-top:10px">${E(t)}</p>`};
@@ -307,15 +334,28 @@ const load=()=>{const t=localStorage.getItem(KEY);return t?JSON.parse(t):null};
 const save=(p,d)=>{const a=load()||{};if(d)a[p]=d;else delete a[p];localStorage.setItem(KEY,JSON.stringify(a))};
 const all=()=>{const o={};for(const c in S)for(const id in S[c])o[c+'/'+id]=S[c][id];return o};
 const valid=o=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.entries(o).every(([p,d])=>/^(phases|logs|app)\/[\w-]+$/.test(p)&&d&&typeof d==='object'&&(!p.startsWith('phases/')||typeof d.name==='string'&&Array.isArray(d.sessions)&&d.sessions.every(s=>s&&Array.isArray(s.items)))&&(!p.startsWith('logs/')||/^\d{4}-\d\d-\d\d$/.test(d.date)&&d.items&&typeof d.items==='object'))&&Object.keys(o).some(p=>p.startsWith('phases/'));
+/* antes la sesión «full» abría la semana (first); ahora la cierra (last) y va al final de su plan */
+function migrate(o){let y=false;for(const k in o)if(k.startsWith('phases/')&&o[k].sessions.some(s=>s.first)){
+  const p=o[k]=clone(o[k]);for(const s of p.sessions.filter(s=>s.first)){delete s.first;s.last=true;const a=p.sessions;a.splice(a.indexOf(s),1);a.splice(a.findLastIndex(x=>(x.plan||'')===(s.plan||''))+1,0,s)}y=true}return y}
 function open(o){for(const c in S)S[c]={};for(const p in o){const[c,id]=p.split('/');S[c][id]=o[p]}for(const c in ready)ready[c]=1}
 function restore(t){
   let o;try{o=JSON.parse(t)}catch{}
+  if(o?.plan)return newPlan(o.plan);
   o=o?.datos||o;if(!valid(o))return toast('Eso no es una copia de Mi entreno');
   const was=load(),n=Object.keys(o).filter(p=>p.startsWith('logs/')).length;
   const go=x=>{pend={};LS.set('entreno-cola',pend);if(x)localStorage.setItem(KEY,JSON.stringify(x));else localStorage.removeItem(KEY)};
-  try{go(o)}catch{return toast('No cabe en la memoria del iPhone')}
+  migrate(o);try{go(o)}catch{return toast('No cabe en la memoria del iPhone')}
   open(o);ui.tab='hoy';ui.sid=null;pick();ui.phase=ui.sess=ui.copy=null;$('nav').hidden=false;render(1);
   toast('Copia cargada: '+n+(n===1?' entreno':' entrenos'),was?()=>{go(was);open(was);ui.sid=null;pick()}:null);
+}
+/* archivo de plan: cambia solo las sesiones de fases que ya existen; los entrenos, el nombre y las fechas puestas se conservan */
+function newPlan(P){
+  const ids=Object.keys(P);
+  if(!ids.length||!ids.every(id=>S.phases[id]&&Array.isArray(P[id].sessions)&&P[id].sessions.every(s=>s&&s.id&&Array.isArray(s.items))))return toast('Ese plan no encaja con tus fases');
+  const was=ids.map(id=>[id,S.phases[id]]);
+  for(const id of ids){const p=S.phases[id],x=P[id];put('phases/'+id,{...p,sessions:x.sessions,goal:x.goal??p.goal,end:p.end||x.end||''})}
+  ui.tab='hoy';ui.sid=null;pick();ui.phase=ui.sess=null;render(1);
+  toast('Plan actualizado',()=>{for(const[id,p]of was)put('phases/'+id,p);ui.sid=null;pick()});
 }
 Object.assign(A,{
   async backup(){
@@ -344,7 +384,9 @@ function welcome(ok){
   let o=null,broken=false;try{o=load()}catch{broken=true}
   if(broken){dead=true;fail('No puedo leer los datos guardados. No borres la app: escríbeme antes.')}
   else{for(const p in pend){o??={};if(pend[p])o[p]=pend[p];else delete o[p]}
-    if(o&&Object.keys(o).some(p=>p.startsWith('phases/'))){open(o);render();flush()}else welcome()}
+    if(o&&Object.keys(o).some(p=>p.startsWith('phases/'))){
+      const old=JSON.stringify(o);if(migrate(o))try{localStorage.setItem('entreno-antes-v5',old);localStorage.setItem(KEY,JSON.stringify(o));for(const p in pend)if(pend[p]&&o[p])pend[p]=o[p]}catch{}
+      open(o);render();flush()}else welcome()}
   navigator.storage?.persist?.().catch(()=>{});
   /* al llegar una versión nueva se recarga sola, salvo que se esté escribiendo */
   const sw=navigator.serviceWorker;
